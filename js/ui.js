@@ -336,4 +336,5 @@ class UI {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => { window.ui = new UI(); });
+function boot() { window.ui = new UI(); }
+if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot); else boot();
