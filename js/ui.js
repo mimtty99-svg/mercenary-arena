@@ -13,6 +13,9 @@ class UI {
     this.resultTimer = 0;
     this.endTimer = 0;
     this.infoUnit = null;
+    this.selectedItem = null;
+    this.itemHoverUnit = null;
+    this.itemDrag = null;
     this.newGame();
     this.view = new BoardView($('board'), this);
     this.bind();
@@ -25,6 +28,7 @@ class UI {
     this.game = new Game((Math.random() * 1e9) | 0);
     this.game.listeners.push((type) => this.onGameEvent(type));
     this.started = false;
+    this.selectedItem = null;
     if (this.view) this.view.clearFx();
   }
 
@@ -49,6 +53,104 @@ class UI {
       else if (e.key === ' ') { e.preventDefault(); $('readyBtn').click(); }
     });
     window.addEventListener('resize', () => this.view.resize());
+    // 아이템 드래그 (DOM → 캔버스)
+    document.addEventListener('pointermove', e => this.onItemMove(e));
+    document.addEventListener('pointerup', e => this.onItemUp(e));
+    document.addEventListener('pointercancel', () => this.endItemDrag());
+  }
+
+  // ───── 아이템 ─────
+  renderItems() {
+    const p = this.game.human, wrap = $('items');
+    if (this.selectedItem !== null && this.selectedItem >= p.items.length) this.selectedItem = null;
+    if (!p.items.length) { wrap.innerHTML = '<span class="none">몬스터 라운드 전리품으로 얻습니다</span>'; return; }
+    wrap.innerHTML = '';
+    p.items.forEach((id, idx) => {
+      const it = ITEMS[id];
+      const el = document.createElement('button');
+      el.className = 'item' + (it.comp ? '' : ' full') + (this.selectedItem === idx ? ' sel' : '');
+      el.textContent = it.icon;
+      el.title = `${it.name}: ${it.desc}`;
+      el.setAttribute('aria-label', it.name);
+      el.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        this.itemDrag = { idx, sx: e.clientX, sy: e.clientY, moved: false };
+      });
+      wrap.appendChild(el);
+    });
+  }
+
+  onItemMove(e) {
+    const d = this.itemDrag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) {
+      if (this.game.phase !== 'planning') { this.toast('준비 단계에서만 장착할 수 있습니다'); this.itemDrag = null; return; }
+      d.moved = true;
+      const g = $('itemGhost');
+      g.textContent = ITEMS[this.game.human.items[d.idx]].icon;
+      g.classList.remove('hidden');
+    }
+    if (d.moved) {
+      const g = $('itemGhost');
+      g.style.left = e.clientX + 'px';
+      g.style.top = e.clientY + 'px';
+      this.itemHoverUnit = this.view.ownUnitAtClient(e.clientX, e.clientY);
+    }
+  }
+
+  onItemUp(e) {
+    const d = this.itemDrag;
+    if (!d) return;
+    if (d.moved) {
+      const unit = this.view.ownUnitAtClient(e.clientX, e.clientY);
+      if (unit) { this.selectedItem = d.idx; this.equipSelected(unit); }
+    } else {
+      this.selectedItem = this.selectedItem === d.idx ? null : d.idx;
+      if (this.selectedItem !== null) this.showItemInfo(this.game.human.items[d.idx], true);
+      else this.hideInfo();
+      this.renderItems();
+    }
+    this.endItemDrag();
+  }
+
+  endItemDrag() {
+    this.itemDrag = null;
+    this.itemHoverUnit = null;
+    $('itemGhost').classList.add('hidden');
+  }
+
+  equipSelected(unit) {
+    const idx = this.selectedItem;
+    if (idx === null) return;
+    if (this.game.phase !== 'planning') { this.toast('준비 단계에서만 장착할 수 있습니다'); return; }
+    const res = this.game.equip(this.game.human, idx, unit);
+    if (!res.ok) { if (res.reason) this.toast(res.reason); return; }
+    this.selectedItem = null;
+    const name = DEF(unit.defId).name;
+    if (res.combined) this.toast(`조합 완성! ${ITEMS[res.combined].icon} ${ITEMS[res.combined].name} → ${name}`, 2.5);
+    else this.toast(`${name}에게 장착했습니다`);
+    this.refresh();
+    this.showUnitInfo(unit);
+  }
+
+  showItemInfo(id, selecting) {
+    const it = ITEMS[id], el = $('info');
+    let extra = '';
+    if (it.comp) {
+      const rows = COMPONENTS.map(c => { const r = ITEMS[combineItems(id, c)]; return `<span>+ ${ITEMS[c].icon} → ${r.icon} ${r.name}</span>`; }).join('');
+      extra = `<div class="small muted" style="margin:6px 0 4px">조합법</div><div class="recipes">${rows}</div>`;
+    } else {
+      extra = `<div class="small muted" style="margin-top:6px">${it.recipe.map(c => ITEMS[c].icon + ' ' + ITEMS[c].name).join(' + ')}</div>`;
+    }
+    el.innerHTML = `<button class="x" aria-label="닫기">✕</button>
+      <div class="ih"><span class="emoji" style="border-radius:10px;--cost:${it.comp ? '#7a7299' : '#ffd23f'}">${it.icon}</span>
+      <div><div class="iname">${it.name}</div><div><span class="chip">${it.comp ? '기본 아이템' : '완성 아이템'}</span></div></div></div>
+      <div class="skill">${it.desc}</div>${extra}
+      ${selecting ? '<div class="small muted" style="margin-top:8px">장착할 유닛을 탭하거나, 아이템을 유닛에게 끌어다 놓으세요.</div>' : ''}`;
+    el.classList.remove('hidden');
+    this.placeInfo();
+    this.infoUnit = null;
+    el.querySelector('.x').onclick = () => { this.selectedItem = null; this.renderItems(); this.hideInfo(); };
   }
 
   onGameEvent(type) {
@@ -63,10 +165,12 @@ class UI {
       this.view.clearFx();
     } else if (type === 'result') {
       const r = this.game.human.lastResult;
+      const loot = (this.game.human.lastLoot || []).map(id => ITEMS[id].icon).join('');
       if (r) {
-        if (r.won) this.banner(this.game.humanMatch && this.game.humanMatch.pve ? '승리! 전리품 💰+3' : '승리! 💰+1', 'win');
-        else this.banner(`패배… ❤️ -${r.dmg}`, 'lose');
+        if (r.won) this.banner(this.game.humanMatch && this.game.humanMatch.pve ? `승리! 💰+3 ${loot}` : '승리! 💰+1', 'win');
+        else this.banner(`패배… ❤️ -${r.dmg}${loot ? ' · 전리품 ' + loot : ''}`, 'lose');
       }
+      if (loot) this.toast(`전리품 획득: ${this.game.human.lastLoot.map(id => ITEMS[id].icon + ' ' + ITEMS[id].name).join(', ')}`, 3);
       this.resultTimer = 2.2;
     } else if (type === 'over') {
       this.showGameOver();
@@ -123,6 +227,7 @@ class UI {
   }
 
   refresh() {
+    this.renderItems();
     this.renderShop();
     this.renderTraits();
     this.renderPlayers();
@@ -205,13 +310,13 @@ class UI {
     const as = live ? live.as.toFixed(2) : def.as.toFixed(2);
     return `<div class="stats">
       <span>❤️ 체력 <b>${hp}</b></span><span>⚔️ 공격력 <b>${ad}</b></span>
-      <span>⏱️ 공속 <b>${as}</b></span><span>🎯 사거리 <b>${def.range}</b></span>
-      <span>🛡️ 방어력 <b>${def.armor}</b></span><span>✨ 마저 <b>${def.mr}</b></span>
+      <span>⏱️ 공속 <b>${as}</b></span><span>🎯 사거리 <b>${live ? live.range : def.range}</b></span>
+      <span>🛡️ 방어력 <b>${live ? Math.round(live.armor) : def.armor}</b></span><span>✨ 마저 <b>${live ? Math.round(live.mr) : def.mr}</b></span>
       ${def.mana ? `<span>💧 마나 <b>${live ? Math.round(live.mana) + ' / ' : def.startMana + ' / '}${def.mana}</b></span>` : ''}
     </div>`;
   }
 
-  showDefInfo(def, star, ownUnit, live) {
+  showDefInfo(def, star, ownUnit, live, items) {
     const el = $('info');
     const isUnit = !!def.cost;
     el.innerHTML = `
@@ -222,19 +327,27 @@ class UI {
         <div>${isUnit ? traitChips(def) + ` <span class="chip">💰${def.cost}</span>` : '<span class="chip">몬스터</span>'}</div></div>
       </div>
       ${this.statRows(def, star, live)}
+      ${items && items.length ? `<div class="iitems">${items.map(id => `<div class="iitem"><span class="ic">${ITEMS[id].icon}</span><span><b>${ITEMS[id].name}</b> ${ITEMS[id].desc}</span></div>`).join('')}</div>` : ''}
       ${def.skill ? `<div class="skill"><b>${def.skill.name}</b> — ${skillDesc(def)}</div>` : ''}
       ${ownUnit && this.game.phase === 'planning' ? `<button class="sell">판매 (💰${unitValue(ownUnit)})</button>` : ''}`;
     el.classList.remove('hidden');
+    this.placeInfo();
     el.querySelector('.x').onclick = () => this.hideInfo();
     const sb = el.querySelector('.sell');
     if (sb) sb.onclick = () => this.sellUnit(ownUnit);
   }
 
-  showUnitInfo(u) { this.infoUnit = u; this.showDefInfo(DEF(u.defId), u.star, u); }
+  showUnitInfo(u) { this.infoUnit = u; this.showDefInfo(DEF(u.defId), u.star, u, null, u.items); }
   showBattleInfo(bu) {
     if (!bu.alive) { this.hideInfo(); return; }
     this.infoUnit = bu;
-    this.showDefInfo(bu.def, bu.star, null, bu);
+    this.showDefInfo(bu.def, bu.star, null, bu, bu.items);
+  }
+  // 모바일에서는 아이템 줄 바로 아래(상대 진영 위)에 띄워 내 유닛과 아이템을 가리지 않게
+  placeInfo() {
+    const el = $('info');
+    if (window.innerWidth <= 860) el.style.top = Math.round($('left').getBoundingClientRect().bottom + 6) + 'px';
+    else el.style.top = '';
   }
   hideInfo() { this.infoUnit = null; $('info').classList.add('hidden'); }
 
@@ -294,6 +407,7 @@ class UI {
         <li>상점에서 용병을 사서 <b>육각 전장</b>에 끌어다 놓으세요.</li>
         <li>같은 용병 3명이 모이면 <b>★ 승급</b>합니다.</li>
         <li>같은 시너지를 가진 용병을 모으면 <b>시너지 효과</b>가 켜집니다.</li>
+        <li>몬스터를 잡으면 <b>아이템</b>을 얻어요. 기본 아이템 2개를 한 유닛에 주면 완성 아이템이 됩니다.</li>
         <li>10골드마다 이자 +1. 레벨이 오르면 더 많이 배치할 수 있어요.</li>
         <li>8명 중 마지막 1인이 되면 승리!</li>
       </ul>
@@ -313,6 +427,9 @@ class UI {
       <p class="small">드래그: 배치/교환 · 상점으로 끌기: 판매 · 탭: 정보 보기<br>단축키: <kbd>D</kbd> 새로고침 · <kbd>F</kbd> 경험치 · <kbd>Space</kbd> 전투 시작</p>
       <h3>시너지</h3>${traits}
       <h3>용병</h3>${units}
+      <h3>아이템 조합</h3>
+      <p class="small">기본: ${COMPONENTS.map(c => `${ITEMS[c].icon} ${ITEMS[c].name}(${ITEMS[c].desc})`).join(' · ')}</p>
+      <div class="rgrid">${Object.values(ITEMS).filter(it => it.recipe).map(it => `<div>${ITEMS[it.recipe[0]].icon}+${ITEMS[it.recipe[1]].icon} → <b>${it.icon} ${it.name}</b> <span class="muted">${it.desc}</span></div>`).join('')}</div>
       <p class="small muted">라운드 1~3, 9, 15, 21은 몬스터 라운드입니다. 패배하면 남은 적 유닛 수와 라운드에 비례한 피해를 받습니다.</p>
       <button class="primary" id="closeHelp">닫기</button>`);
     m.querySelector('#closeHelp').onclick = () => this.closeModal();

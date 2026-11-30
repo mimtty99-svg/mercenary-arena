@@ -28,7 +28,13 @@
     </header>
 
     <main id="main">
-      <aside id="traits"></aside>
+      <aside id="left">
+        <div id="traits"></div>
+        <div id="itemsWrap">
+          <div class="sec-title">아이템 <span class="muted small">유닛에게 끌어다 놓기</span></div>
+          <div id="items"></div>
+        </div>
+      </aside>
       <div id="boardWrap">
         <canvas id="board"></canvas>
         <div id="banner" class="banner hidden"></div>
@@ -49,6 +55,7 @@
     <div id="info" class="hidden"></div>
     <div id="modal" class="hidden"></div>
     <div id="toast"></div>
+    <div id="itemGhost" class="hidden"></div>
   </div>
 
   <script src="js/data.js"></script>

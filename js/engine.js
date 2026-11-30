@@ -121,6 +121,28 @@ class Battle {
         if (fx.crit) u.crit += fx.crit[tier];
       }
     }
+    // 아이템
+    u.items = (spec.items || []).slice();
+    u.fx = {};
+    u.hasteT = 0; u.burnT = 2; u.angelT = 3; u.rageN = 0; u.grailUsed = false;
+    let asBonus = 0;
+    for (const id of u.items) {
+      const it = ITEMS[id];
+      if (!it) continue;
+      const st = it.stats || {};
+      u.ad += st.ad || 0;
+      asBonus += st.as || 0;
+      u.amp += st.amp || 0;
+      u.armor += st.armor || 0;
+      u.mr += st.mr || 0;
+      if (u.maxMana > 0) u.mana += st.mana || 0;
+      if (it.fx) u.fx[it.fx] = (u.fx[it.fx] || 0) + 1;
+    }
+    u.as *= 1 + asBonus;
+    u.baseAs = u.as;
+    if (u.fx.range) u.range += u.fx.range;
+    if (u.fx.vamp) u.lifesteal += 0.2 * u.fx.vamp;
+    if (u.maxMana > 0) u.mana = Math.min(u.maxMana, u.mana);
     u.hp = u.maxHp;
     this.units.push(u);
     this.byId[u.uid] = u;
@@ -172,6 +194,7 @@ class Battle {
     if (this.over) return;
     if (!this.started) {
       this.started = true;
+      for (const u of this.units) if (u.fx.guard) this.giveShield(u, u.maxHp * 0.25 * u.fx.guard, 8);
       this.doLeaps();
       this.checkEnd();
       if (this.over) return;
@@ -185,7 +208,10 @@ class Battle {
       if (!u.alive) continue;
       if (u.shieldT > 0) { u.shieldT -= dt; if (u.shieldT <= 0) u.shield = 0; }
       if (u.lunge > 0) u.lunge = Math.max(0, u.lunge - dt);
+      if (u.hasteT > 0) u.hasteT -= dt;
       u.atkCd -= dt;
+      this.tickItems(u, dt);
+      if (!u.alive) continue;
       if (u.moving) {
         u.moveProg += dt / MOVE_TIME;
         if (u.moveProg >= 1) { u.moveProg = 1; u.moving = false; u.fr = u.r; u.fc = u.c; } else continue;
@@ -198,10 +224,12 @@ class Battle {
         if (u.maxMana > 0 && u.mana >= u.maxMana) {
           u.mana = 0;
           this.cast(u, t);
+          if (u.fx.manaReturn) u.mana = Math.min(u.maxMana - 1, 20 * u.fx.manaReturn);
+          if (u.fx.haste) u.hasteT = 3;
           u.atkCd = Math.max(u.atkCd, 0.3);
         } else if (u.atkCd <= 0) {
           this.attack(u, t);
-          u.atkCd = 1 / u.as;
+          u.atkCd = 1 / (u.as * (u.hasteT > 0 ? 1 + 0.5 * u.fx.haste : 1));
         }
       } else {
         this.moveToward(u, t);
@@ -303,8 +331,29 @@ class Battle {
     u.lunge = 0.15;
     const crit = this.rng() < u.crit;
     const dmg = u.ad * (crit ? 1.5 : 1);
-    if (u.maxMana > 0) u.mana = Math.min(u.maxMana, u.mana + 10);
-    this.shoot(u, t, u.team === 0 ? '#ffe08a' : '#ff9a9a', () => this.damage(u, t, dmg, 'phys', { attack: true, crit }));
+    if (u.maxMana > 0) u.mana = Math.min(u.maxMana, u.mana + 10 + 5 * (u.fx.manaHit || 0));
+    if (u.fx.rage && u.rageN < 10) { u.rageN++; u.as += u.baseAs * 0.06 * u.fx.rage; }
+    this.shoot(u, t, u.team === 0 ? '#ffe08a' : '#ff9a9a', () => {
+      this.damage(u, t, dmg, 'phys', { attack: true, crit });
+      if (u.fx.onHit && t.alive && u.alive) this.damage(u, t, 50 * u.fx.onHit, 'magic');
+    });
+  }
+
+  // 시간에 따라 발동하는 아이템 효과
+  tickItems(u, dt) {
+    if (u.fx.burn) {
+      u.burnT -= dt;
+      if (u.burnT <= 0) {
+        u.burnT = 2;
+        const near = this.enemiesNear(u.team, u.r, u.c, 1);
+        if (near.length) this.ev({ type: 'aoe', r: u.r, c: u.c, radius: 1, color: '#ff7a2f' });
+        for (const e of near) this.damage(u, e, 60 * u.fx.burn, 'magic');
+      }
+    }
+    if (u.fx.angel) {
+      u.angelT -= dt;
+      if (u.angelT <= 0) { u.angelT = 3; u.amp += 0.12 * u.fx.angel; }
+    }
   }
 
   damage(src, tgt, amount, type, opts = {}) {
@@ -327,7 +376,13 @@ class Battle {
       type: 'text', uid: tgt.uid, text: String(Math.round(dmg)) + (opts.crit ? '!' : ''),
       color: type === 'magic' ? '#c9a7ff' : (opts.crit ? '#ffd23f' : '#ffffff'), size: opts.crit ? 1.15 : 0.85,
     });
-    if (tgt.hp <= 0) this.kill(tgt);
+    if (tgt.hp <= 0) { this.kill(tgt); return dmg; }
+    if (tgt.fx.grail && !tgt.grailUsed && tgt.hp < tgt.maxHp * 0.4) {
+      tgt.grailUsed = true;
+      this.heal(tgt, tgt.maxHp * 0.35);
+      this.ev({ type: 'ring', uid: tgt.uid, color: '#ffd76a' });
+    }
+    if (opts.attack && tgt.fx.thorns && src.alive) this.damage(tgt, src, 30 * tgt.fx.thorns, 'magic');
     return dmg;
   }
 

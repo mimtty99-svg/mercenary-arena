@@ -60,6 +60,19 @@ class BoardView {
     return best;
   }
 
+  ownUnitAtHit(hit) {
+    const p = this.ui.game.human;
+    if (!hit) return null;
+    if (hit.type === 'bench') return p.unitAt({ type: 'bench', i: hit.i });
+    if (hit.r >= 4) return p.unitAt({ type: 'board', r: hit.r - 4, c: hit.c });
+    return null;
+  }
+
+  ownUnitAtClient(cx, cy) {
+    const rect = this.cv.getBoundingClientRect();
+    return this.ownUnitAtHit(this.pick(cx - rect.left, cy - rect.top));
+  }
+
   localPos(e) {
     const rect = this.cv.getBoundingClientRect();
     return [e.clientX - rect.left, e.clientY - rect.top];
@@ -79,6 +92,10 @@ class BoardView {
       return;
     }
     if (game.phase !== 'planning') return;
+    if (this.ui.selectedItem !== null) {
+      const target = this.ownUnitAtHit(hit);
+      if (target) { this.ui.equipSelected(target); return; }
+    }
     let unit = null;
     if (hit.type === 'bench') unit = game.human.unitAt({ type: 'bench', i: hit.i });
     else if (hit.r >= 4) unit = game.human.unitAt({ type: 'board', r: hit.r - 4, c: hit.c });
@@ -217,14 +234,18 @@ class BoardView {
         ctx.globalAlpha = 0.55;
         for (const sp of game.opponentSpecs(m)) {
           const [x, y] = this.cellXY(3 - sp.r, COLS - 1 - sp.c);
-          this.drawToken(x, y, DEF(sp.defId), sp.star || 1, 1, 1, 0, 0, sp.scale > 1);
+          this.drawToken(x, y, DEF(sp.defId), sp.star || 1, 1, 1, 0, 0, sp.scale > 1, false, sp.items);
         }
         ctx.globalAlpha = 1;
       }
       for (const u of game.human.units) {
         if (this.drag && this.drag.moved && this.drag.unit === u) continue;
         const [x, y] = u.loc === 'board' ? this.cellXY(u.r + 4, u.c) : this.benchXY(u.i);
-        this.drawToken(x, y, DEF(u.defId), u.star, 0, 1, 0, null);
+        this.drawToken(x, y, DEF(u.defId), u.star, 0, 1, 0, null, false, false, u.items);
+        if (this.ui.itemHoverUnit === u) {
+          ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(x, y, s * 0.85, 0, Math.PI * 2); ctx.stroke();
+        }
       }
       this.drawBoardCount();
     } else {
@@ -232,7 +253,7 @@ class BoardView {
       for (const u of game.human.bench()) {
         const [x, y] = this.benchXY(u.i);
         ctx.globalAlpha = 0.6;
-        this.drawToken(x, y, DEF(u.defId), u.star, 0, 1, 0, null);
+        this.drawToken(x, y, DEF(u.defId), u.star, 0, 1, 0, null, false, false, u.items);
         ctx.globalAlpha = 1;
       }
       for (const u of b.units) {
@@ -243,7 +264,7 @@ class BoardView {
           const k = Math.sin((u.lunge / 0.15) * Math.PI) * 0.18 * (u.range <= 1 ? 1 : 0.35);
           x += (tx - x) * k; y += (ty - y) * k;
         }
-        this.drawToken(x, y, u.def, u.star, u.team, u.hp / u.maxHp, u.shield / u.maxHp, u.maxMana ? u.mana / u.maxMana : null, false, u.stunT > 0);
+        this.drawToken(x, y, u.def, u.star, u.team, u.hp / u.maxHp, u.shield / u.maxHp, u.maxMana ? u.mana / u.maxMana : null, false, u.stunT > 0, u.items);
       }
     }
 
@@ -295,7 +316,7 @@ class BoardView {
     // 드래그 중인 유닛
     if (this.drag && this.drag.moved) {
       const u = this.drag.unit;
-      this.drawToken(this.drag.x, this.drag.y - s * 0.3, DEF(u.defId), u.star, 0, 1, 0, null);
+      this.drawToken(this.drag.x, this.drag.y - s * 0.3, DEF(u.defId), u.star, 0, 1, 0, null, false, false, u.items);
     }
   }
 
@@ -332,7 +353,7 @@ class BoardView {
     ctx.closePath();
   }
 
-  drawToken(x, y, def, star, team, hpFrac, shieldFrac, manaFrac, big, stunned) {
+  drawToken(x, y, def, star, team, hpFrac, shieldFrac, manaFrac, big, stunned, items) {
     const ctx = this.ctx, s = this.s;
     const R = s * (big ? 0.82 : 0.7);
     const ring = def.cost ? COST_COLORS[def.cost] : '#c0504d';
@@ -347,6 +368,25 @@ class BoardView {
     if (stunned) {
       ctx.font = `${Math.round(R * 0.6)}px ${EMOJI_FONT}`;
       ctx.fillText('💫', x + R * 0.7, y - R * 0.7);
+    }
+    // 장착 아이템
+    if (items && items.length) {
+      const sz = Math.max(11, s * 0.36), gap = 1.5;
+      const total = items.length * sz + (items.length - 1) * gap;
+      let ix = x - total / 2;
+      const iy = y + R - sz * 0.75;
+      for (const id of items) {
+        const it = ITEMS[id];
+        ctx.fillStyle = it.comp ? '#2a2542' : '#4a3a14';
+        ctx.strokeStyle = it.comp ? '#7a7299' : '#ffd23f';
+        ctx.lineWidth = 1.5;
+        this.roundRect(ix, iy, sz, sz, 3);
+        ctx.fill(); ctx.stroke();
+        ctx.font = `${Math.round(sz * 0.72)}px ${EMOJI_FONT}`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(it.icon, ix + sz / 2, iy + sz / 2 + 1);
+        ix += sz + gap;
+      }
     }
     // 별
     if (def.cost) {

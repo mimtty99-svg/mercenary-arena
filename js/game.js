@@ -23,6 +23,7 @@ class Player {
     this.prefs = [];
     this.lastOpp = null;
     this.lastResult = null;
+    this.items = []; // 아직 장착하지 않은 아이템
   }
   board() { return this.units.filter(u => u.loc === 'board'); }
   bench() { return this.units.filter(u => u.loc === 'bench'); }
@@ -36,7 +37,7 @@ class Player {
     for (let i = 0; i < BENCH_SIZE; i++) if (!used.has(i)) return i;
     return -1;
   }
-  specs() { return this.board().map(u => ({ defId: u.defId, star: u.star, r: u.r, c: u.c })); }
+  specs() { return this.board().map(u => ({ defId: u.defId, star: u.star, r: u.r, c: u.c, items: u.items.slice() })); }
   traitCounts() { return traitCounts(this.board().map(u => u.defId)); }
 }
 
@@ -110,7 +111,7 @@ class Game {
     p.gold -= UNIT_MAP[id].cost;
     this.pool[id]--;
     p.shop[slot] = null;
-    p.units.push({ id: _uidSeq++, defId: id, star: 1, loc: 'bench', i: p.freeBenchSlot() });
+    p.units.push({ id: _uidSeq++, defId: id, star: 1, loc: 'bench', i: p.freeBenchSlot(), items: [] });
     const merged = this.merge(p);
     return { ok: true, merged };
   }
@@ -129,6 +130,7 @@ class Game {
           const [keep, x, y] = g;
           p.units = p.units.filter(u => u !== x && u !== y);
           keep.star++;
+          for (const id of [...x.items, ...y.items]) if (!this.tryEquip(keep, id).ok) p.items.push(id);
           if (keep.loc === 'bench' && keep.i < 0) keep.i = p.freeBenchSlot();
           merged.push(keep);
           found = true;
@@ -143,8 +145,48 @@ class Game {
 
   sell(p, unit) {
     p.units = p.units.filter(u => u !== unit);
+    p.items.push(...unit.items);
     p.gold += unitValue(unit);
     this.pool[unit.defId] += unitCopies(unit.star);
+  }
+
+  // ───── 아이템 ─────
+  // 기본 아이템을 이미 기본 아이템을 가진 유닛에게 주면 완성 아이템으로 조합됩니다.
+  tryEquip(unit, id) {
+    const it = ITEMS[id];
+    if (it.comp) {
+      const idx = unit.items.findIndex(x => ITEMS[x].comp);
+      if (idx >= 0) {
+        const made = combineItems(unit.items[idx], id);
+        unit.items[idx] = made;
+        return { ok: true, combined: made };
+      }
+    }
+    if (unit.items.length >= MAX_UNIT_ITEMS) return { ok: false, reason: '아이템은 유닛당 최대 3개까지 장착할 수 있습니다' };
+    unit.items.push(id);
+    return { ok: true };
+  }
+
+  equip(p, invIdx, unit) {
+    const id = p.items[invIdx];
+    if (!id || !p.units.includes(unit)) return { ok: false };
+    const res = this.tryEquip(unit, id);
+    if (res.ok) p.items.splice(invIdx, 1);
+    return res;
+  }
+
+  randomComponent() { return COMPONENTS[this.rand(COMPONENTS.length)]; }
+
+  grantLoot(p) {
+    const n = PVE_LOOT[this.round] || 0;
+    const got = [];
+    for (let i = 0; i < n; i++) {
+      const id = this.randomComponent();
+      p.items.push(id);
+      got.push(id);
+    }
+    p.lastLoot = got;
+    return got;
   }
 
   buyXp(p) {
@@ -293,6 +335,8 @@ class Game {
 
   applyResult(p, won, dmg, pve) {
     p.lastResult = { won, dmg };
+    p.lastLoot = [];
+    if (pve) this.grantLoot(p);
     if (won) {
       if (pve) p.gold += 3;
       else { p.gold += 1; p.streak = p.streak > 0 ? p.streak + 1 : 1; }
@@ -391,6 +435,21 @@ class Game {
       if ((rich || weak || lowHp) && pass < 7) this.reroll(p); else break;
     }
     this.aiArrange(p);
+    this.aiEquip(p);
+  }
+
+  // AI: 가장 강한 유닛에게 아이템을 몰아줌. 기본 아이템 2개가 있으면 같은 유닛에게 줘서 조합
+  aiEquip(p) {
+    const carriers = p.board().sort((a, b) => this.aiKeepScore(p, b) - this.aiKeepScore(p, a));
+    if (!carriers.length) return;
+    for (let guard = 0; guard < 20 && p.items.length; guard++) {
+      const id = p.items[0];
+      let target = null;
+      if (ITEMS[id].comp) target = carriers.find(u => u.items.some(x => ITEMS[x].comp));
+      if (!target) target = carriers.find(u => u.items.length < MAX_UNIT_ITEMS);
+      if (!target) break;
+      if (!this.equip(p, 0, target).ok) break;
+    }
   }
 
   aiKeepScore(p, u) {

@@ -117,3 +117,42 @@ function skillDesc(def) {
   if (!s) return '';
   return s.desc.replace('{v}', s.vals.join('/'));
 }
+
+// ───────── 아이템 ─────────
+// 기본 아이템 2개가 한 유닛에 모이면 완성 아이템으로 자동 조합됩니다.
+const COMPONENTS = ['blade', 'bow', 'rod', 'mail', 'tear'];
+const ITEMS = {
+  // 기본 아이템
+  blade: { name: '무쇠 검', icon: '🗡️', comp: true, stats: { ad: 15 }, desc: '공격력 +15' },
+  bow:   { name: '사냥꾼의 활', icon: '🏹', comp: true, stats: { as: 0.15 }, desc: '공격 속도 +15%' },
+  rod:   { name: '마법 지팡이', icon: '🪄', comp: true, stats: { amp: 0.15 }, desc: '스킬 위력 +15%' },
+  mail:  { name: '수호의 갑옷', icon: '🦺', comp: true, stats: { armor: 20, mr: 20 }, desc: '방어력 +20, 마법 저항력 +20' },
+  tear:  { name: '정령의 눈물', icon: '💧', comp: true, stats: { mana: 15 }, desc: '시작 마나 +15' },
+
+  // 완성 아이템
+  greatsword: { name: '피의 대검', icon: '⚔️', recipe: ['blade', 'blade'], stats: { ad: 45 }, desc: '공격력 +45' },
+  axe:        { name: '광전사의 도끼', icon: '🪓', recipe: ['blade', 'bow'], stats: { ad: 15, as: 0.15 }, fx: 'rage', desc: '기본 공격할 때마다 공격 속도 +6% (최대 10회 중첩)' },
+  scythe:     { name: '흡혈의 낫', icon: '🦇', recipe: ['blade', 'rod'], stats: { ad: 15, amp: 0.15 }, fx: 'vamp', desc: '모든 피해의 20%만큼 체력 회복' },
+  oath:       { name: '수호자의 맹세', icon: '🛡️', recipe: ['blade', 'mail'], stats: { ad: 15, armor: 20, mr: 20 }, fx: 'guard', desc: '전투 시작 시 8초 동안 최대 체력 25%의 보호막' },
+  spiritblade:{ name: '정령검', icon: '✨', recipe: ['blade', 'tear'], stats: { ad: 15, mana: 15 }, fx: 'manaHit', desc: '기본 공격 시 마나 +5 추가 획득' },
+  gale:       { name: '질풍의 활', icon: '🌬️', recipe: ['bow', 'bow'], stats: { as: 0.5 }, desc: '공격 속도 +50%' },
+  spark:      { name: '번개 장갑', icon: '⚡', recipe: ['bow', 'rod'], stats: { as: 0.15, amp: 0.15 }, fx: 'onHit', desc: '기본 공격 시 50의 마법 피해 추가' },
+  hawkeye:    { name: '매의 눈', icon: '🦅', recipe: ['bow', 'mail'], stats: { as: 0.15, armor: 20, mr: 20 }, fx: 'range', desc: '사거리 +1' },
+  charm:      { name: '쾌속 부적', icon: '🍀', recipe: ['bow', 'tear'], stats: { as: 0.15, mana: 15 }, fx: 'haste', desc: '스킬 사용 후 3초 동안 공격 속도 +50%' },
+  tome:       { name: '대마법서', icon: '📕', recipe: ['rod', 'rod'], stats: { amp: 0.5 }, desc: '스킬 위력 +50%' },
+  sunfire:    { name: '화염 망토', icon: '🔥', recipe: ['rod', 'mail'], stats: { amp: 0.15, armor: 20, mr: 20 }, fx: 'burn', desc: '2초마다 주변 1칸의 적에게 60의 마법 피해' },
+  archangel:  { name: '대천사의 지팡이', icon: '👼', recipe: ['rod', 'tear'], stats: { amp: 0.15, mana: 15 }, fx: 'angel', desc: '전투 중 3초마다 스킬 위력 +12%' },
+  thorns:     { name: '가시 갑옷', icon: '🌵', recipe: ['mail', 'mail'], stats: { armor: 50, mr: 50 }, fx: 'thorns', desc: '기본 공격을 받으면 공격자에게 30의 마법 피해' },
+  grail:      { name: '구원의 성배', icon: '🏆', recipe: ['mail', 'tear'], stats: { armor: 20, mr: 20, mana: 15 }, fx: 'grail', desc: '체력이 처음으로 40% 아래가 되면 최대 체력의 35% 회복' },
+  crystal:    { name: '푸른 수정', icon: '💎', recipe: ['tear', 'tear'], stats: { mana: 30 }, fx: 'manaReturn', desc: '스킬 사용 후 마나 20을 돌려받음' },
+};
+const RECIPES = {};
+for (const id in ITEMS) {
+  const it = ITEMS[id];
+  if (it.recipe) RECIPES[it.recipe.slice().sort().join('+')] = id;
+}
+function combineItems(a, b) { return RECIPES[[a, b].sort().join('+')] || null; }
+const MAX_UNIT_ITEMS = 3;
+const MAX_INVENTORY = 10;
+// 몬스터 라운드 전리품 (기본 아이템 개수)
+const PVE_LOOT = { 1: 1, 2: 1, 3: 1, 9: 2, 15: 2, 21: 2 };
