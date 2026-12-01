@@ -29,6 +29,8 @@ class UI {
     this.game.listeners.push((type) => this.onGameEvent(type));
     this.started = false;
     this.selectedItem = null;
+    const car = document.getElementById('carousel');
+    if (car) car.classList.add('hidden');
     if (this.view) this.view.clearFx();
   }
 
@@ -57,6 +59,75 @@ class UI {
     document.addEventListener('pointermove', e => this.onItemMove(e));
     document.addEventListener('pointerup', e => this.onItemUp(e));
     document.addEventListener('pointercancel', () => this.endItemDrag());
+  }
+
+  // ───── 캐러셀 ─────
+  tickCarousel(dt) {
+    const g = this.game;
+    if (g.carouselDone()) {
+      this.carEnd += dt;
+      if (this.carEnd > 1.2) g.endCarousel();
+      return;
+    }
+    const picker = g.carouselPicker();
+    if (picker.isHuman) {
+      this.pickTimer -= dt;
+      if (this.pickTimer <= 0) this.pickCarousel(g.carouselDefaultChoice(), true);
+      return;
+    }
+    this.carTimer -= dt;
+    if (this.carTimer <= 0) {
+      g.carouselPick(picker, g.carouselAiChoice(picker));
+      this.carTimer = 0.55;
+      this.renderCarousel();
+    }
+  }
+
+  pickCarousel(idx, auto) {
+    const g = this.game;
+    const res = g.carouselPick(g.human, idx);
+    if (!res.ok) return;
+    const def = UNIT_MAP[res.opt.defId], it = ITEMS[res.opt.item];
+    if (res.converted) this.toast(`대기석이 가득 차서 💰${def.cost}와 ${it.icon} ${it.name}을(를) 받았습니다`, 3);
+    else if (res.merged && res.merged.length) this.toast(`${def.name} ${'★'.repeat(res.merged[res.merged.length - 1].star)} 승급! (${it.icon} 포함)`, 3);
+    else this.toast(`${auto ? '시간 초과 · ' : ''}${def.emoji} ${def.name} + ${it.icon} ${it.name} 획득`, 2.5);
+    this.carTimer = 0.7;
+    this.renderCarousel();
+    this.refresh();
+  }
+
+  renderCarousel() {
+    const g = this.game, c = g.carousel, el = $('carousel');
+    if (!c) { el.classList.add('hidden'); return; }
+    const picker = g.carouselPicker();
+    const mine = picker === g.human;
+    const myTurnIdx = c.order.indexOf(g.human);
+    let status;
+    if (!picker) status = '선택이 끝났습니다';
+    else if (mine) status = '<b class="you">내 차례!</b> 원하는 용병을 고르세요';
+    else if (myTurnIdx > c.turn) status = `${picker.name} 선택 중… <span class="muted">(내 차례까지 ${myTurnIdx - c.turn}명)</span>`;
+    else status = `${picker.name} 선택 중…`;
+    const order = c.order.map((p, i) => `<span class="co${i === c.turn ? ' now' : ''}${i < c.turn ? ' done' : ''}${p.isHuman ? ' me' : ''}" style="--pc:${p.color}">${i + 1}. ${p.name} <small>❤️${p.hp}</small></span>`).join('');
+    const cards = c.options.map((o, i) => {
+      const d = UNIT_MAP[o.defId], it = ITEMS[o.item];
+      const taken = o.takenBy;
+      return `<button class="cc${taken ? ' taken' : ''}${mine && !taken ? ' pickable' : ''}" data-i="${i}" style="--cost:${COST_COLORS[d.cost]}${taken ? ';--pc:' + taken.color : ''}" ${mine && !taken ? '' : 'disabled'}>
+        <span class="cemoji">${d.emoji}</span>
+        <span class="citem" title="${it.name}: ${it.desc}">${it.icon}</span>
+        <span class="cn">${d.name}</span>
+        <span class="ct">${d.traits.map(t => TRAITS[t].icon).join(' ')} · 💰${d.cost}</span>
+        <span class="ci">${it.name}</span>
+        ${taken ? `<span class="tk">${taken.name}</span>` : ''}
+      </button>`;
+    }).join('');
+    el.innerHTML = `<div class="cbox">
+      <div class="chead"><h3>🎠 공유 선택</h3><div class="cstatus">${status}</div></div>
+      <div class="corder">${order}</div>
+      <div class="cgrid">${cards}</div>
+      <div class="small muted">체력이 낮은 사람부터 고릅니다. 고른 용병은 아이템을 든 채 대기석으로 갑니다.</div>
+    </div>`;
+    el.classList.remove('hidden');
+    el.querySelectorAll('.cc.pickable').forEach(b => { b.onclick = () => this.pickCarousel(+b.dataset.i, false); });
   }
 
   // ───── 아이템 ─────
@@ -154,7 +225,16 @@ class UI {
   }
 
   onGameEvent(type) {
-    if (type === 'round') {
+    if (type === 'carousel') {
+      this.hideInfo();
+      this.view.clearFx();
+      this.carTimer = 1.4;
+      this.carEnd = 0;
+      this.pickTimer = CAROUSEL_PICK_TIME;
+      this.banner(`라운드 ${this.game.round} · 공유 선택`, 'info', 1.3);
+      this.renderCarousel();
+    } else if (type === 'round') {
+      $('carousel').classList.add('hidden');
       this.view.clearFx();
       this.hideBanner();
       const m = this.game.humanMatch;
@@ -204,6 +284,8 @@ class UI {
       } else if (g.phase === 'result') {
         this.resultTimer -= dt;
         if (this.resultTimer <= 0) g.nextRound();
+      } else if (g.phase === 'carousel') {
+        this.tickCarousel(dt);
       }
     }
     this.view.draw(dt * (g.phase === 'combat' ? this.speed : 1));
@@ -215,14 +297,15 @@ class UI {
   updateHud() {
     const g = this.game, p = g.human;
     $('roundLabel').textContent = `라운드 ${g.round}`;
-    const phaseText = { planning: '준비', combat: '전투', result: '결과', over: '종료' }[g.phase];
+    const phaseText = { planning: '준비', combat: '전투', result: '결과', over: '종료', carousel: '공유 선택' }[g.phase];
     $('phaseLabel').textContent = phaseText;
     $('phaseLabel').className = 'phase ' + g.phase;
     $('hpVal').textContent = Math.max(0, p.hp);
     $('goldVal').textContent = p.gold;
     $('lvVal').textContent = p.level;
     $('xpVal').textContent = p.level >= MAX_LEVEL ? 'MAX' : `${p.xp}/${XP_TO_LEVEL[p.level]}`;
-    $('timer').textContent = g.phase === 'planning' ? Math.ceil(Math.max(0, g.timer)) : '';
+    const myPick = g.phase === 'carousel' && g.carouselPicker() === p;
+    $('timer').textContent = g.phase === 'planning' ? Math.ceil(Math.max(0, g.timer)) : myPick ? Math.ceil(Math.max(0, this.pickTimer)) : '';
     $('readyBtn').disabled = g.phase !== 'planning';
   }
 
@@ -407,6 +490,7 @@ class UI {
         <li>상점에서 용병을 사서 <b>육각 전장</b>에 끌어다 놓으세요.</li>
         <li>같은 용병 3명이 모이면 <b>★ 승급</b>합니다.</li>
         <li>같은 시너지를 가진 용병을 모으면 <b>시너지 효과</b>가 켜집니다.</li>
+        <li>6·12·18·24라운드는 <b>공유 선택</b>: 체력이 낮은 사람부터 아이템을 든 용병을 하나씩 고릅니다.</li>
         <li>몬스터를 잡으면 <b>아이템</b>을 얻어요. 기본 아이템 2개를 한 유닛에 주면 완성 아이템이 됩니다.</li>
         <li>10골드마다 이자 +1. 레벨이 오르면 더 많이 배치할 수 있어요.</li>
         <li>8명 중 마지막 1인이 되면 승리!</li>
@@ -430,7 +514,7 @@ class UI {
       <h3>아이템 조합</h3>
       <p class="small">기본: ${COMPONENTS.map(c => `${ITEMS[c].icon} ${ITEMS[c].name}(${ITEMS[c].desc})`).join(' · ')}</p>
       <div class="rgrid">${Object.values(ITEMS).filter(it => it.recipe).map(it => `<div>${ITEMS[it.recipe[0]].icon}+${ITEMS[it.recipe[1]].icon} → <b>${it.icon} ${it.name}</b> <span class="muted">${it.desc}</span></div>`).join('')}</div>
-      <p class="small muted">라운드 1~3, 9, 15, 21은 몬스터 라운드입니다. 패배하면 남은 적 유닛 수와 라운드에 비례한 피해를 받습니다.</p>
+      <p class="small muted">6·12·18·24라운드 시작 시 공유 선택이 열립니다. 라운드 1~3, 9, 15, 21은 몬스터 라운드입니다. 패배하면 남은 적 유닛 수와 라운드에 비례한 피해를 받습니다.</p>
       <button class="primary" id="closeHelp">닫기</button>`);
     m.querySelector('#closeHelp').onclick = () => this.closeModal();
   }

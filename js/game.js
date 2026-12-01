@@ -255,10 +255,113 @@ class Game {
       p.shop = this.rollShop(p);
     }
     this.makeMatches();
+    if (CAROUSEL_ROUNDS[this.round]) {
+      this.setupCarousel();
+      this.phase = 'carousel';
+      this.emit('carousel');
+      return;
+    }
+    this.beginPlanning();
+  }
+
+  beginPlanning() {
+    this.carousel = null;
     for (const p of this.alivePlayers()) if (!p.isHuman) this.aiPlan(p);
     this.phase = 'planning';
     this.timer = this.round === 1 ? 20 : PLANNING_TIME;
     this.emit('round');
+  }
+
+  // ───── 캐러셀(공유 선택) ─────
+  setupCarousel() {
+    const [lo, hi] = CAROUSEL_ROUNDS[this.round];
+    const alive = this.alivePlayers();
+    const count = Math.min(9, alive.length + 1);
+    const options = [];
+    const reserved = {};
+    for (let k = 0; k < count; k++) {
+      const cost = lo + this.rand(hi - lo + 1);
+      let cands = UNITS.filter(u => u.cost === cost && this.pool[u.id] - (reserved[u.id] || 0) > 0);
+      if (!cands.length) cands = UNITS.filter(u => u.cost >= lo && this.pool[u.id] - (reserved[u.id] || 0) > 0);
+      if (!cands.length) break;
+      const def = cands[this.rand(cands.length)];
+      reserved[def.id] = (reserved[def.id] || 0) + 1;
+      options.push({ defId: def.id, item: this.randomComponent(), takenBy: null });
+    }
+    // 체력이 낮은 사람이 먼저, 같으면 무작위
+    const order = alive.map(p => ({ p, k: p.hp + this.rng() * 0.5 })).sort((a, b) => a.k - b.k).map(x => x.p);
+    this.carousel = { options, order, turn: 0 };
+  }
+
+  carouselPicker() {
+    const c = this.carousel;
+    return c && c.turn < c.order.length ? c.order[c.turn] : null;
+  }
+
+  carouselPick(p, idx) {
+    const c = this.carousel;
+    if (!c || this.carouselPicker() !== p) return { ok: false };
+    const opt = c.options[idx];
+    if (!opt || opt.takenBy) return { ok: false };
+    opt.takenBy = p;
+    const res = this.giveUnit(p, opt.defId, [opt.item]);
+    c.turn++;
+    return { ok: true, opt, ...res };
+  }
+
+  carouselAiChoice(p) {
+    const c = this.carousel;
+    let best = -1, bs = -Infinity;
+    c.options.forEach((o, i) => {
+      if (o.takenBy) return;
+      const lone = p.units.some(u => u.items.some(x => ITEMS[x].comp)) || p.items.length;
+      const sc = this.aiScore(p, UNIT_MAP[o.defId]) + (lone ? 0.5 : 0) + this.rng() * 0.8;
+      if (sc > bs) { bs = sc; best = i; }
+    });
+    return best;
+  }
+
+  // 시간 초과 시 사람 대신 고르기: 가장 비싼 유닛
+  carouselDefaultChoice() {
+    const c = this.carousel;
+    let best = -1;
+    c.options.forEach((o, i) => {
+      if (o.takenBy) return;
+      if (best < 0 || UNIT_MAP[o.defId].cost > UNIT_MAP[c.options[best].defId].cost) best = i;
+    });
+    return best;
+  }
+
+  carouselDone() { return !this.carouselPicker(); }
+
+  endCarousel() {
+    if (this.phase !== 'carousel') return;
+    this.beginPlanning();
+  }
+
+  // 헤드리스 시뮬레이션용
+  autoCarousel() {
+    while (this.phase === 'carousel' && !this.carouselDone()) {
+      const p = this.carouselPicker();
+      this.carouselPick(p, p.isHuman ? this.carouselDefaultChoice() : this.carouselAiChoice(p));
+    }
+    this.endCarousel();
+  }
+
+  // 대기석에 유닛 추가. 자리가 없으면 골드와 아이템으로 바꿔 줌
+  giveUnit(p, defId, items) {
+    if (this.pool[defId] > 0) this.pool[defId]--;
+    const u = { id: _uidSeq++, defId, star: 1, loc: 'bench', i: p.freeBenchSlot(), items: items.slice() };
+    p.units.push(u);
+    const merged = this.merge(p);
+    if (p.units.includes(u) && u.loc === 'bench' && u.i < 0) {
+      p.units = p.units.filter(x => x !== u);
+      p.gold += UNIT_MAP[defId].cost;
+      p.items.push(...u.items);
+      this.pool[defId]++;
+      return { converted: true, merged };
+    }
+    return { converted: false, merged };
   }
 
   makeMatches() {

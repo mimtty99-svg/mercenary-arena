@@ -6,6 +6,7 @@ vm.runInContext(src + `
 function runGame(seed){
   const g = new Game(seed); g.start(); let rounds=0;
   while(g.phase!=='over' && rounds<80){
+    if(g.phase==='carousel') g.autoCarousel();
     g.simulateHumanAsAi(); g.startCombat();
     if(g.battle){ g.battle.runToEnd(); }
     g.finishCombat(); g.nextRound(); rounds++;
