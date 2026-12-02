@@ -16,6 +16,8 @@ class BoardView {
     this.lastPos = {};
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    // 상단 바 줄바꿈 등으로 캔버스 크기가 바뀌어도 다시 맞춤
+    if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas); }
     canvas.addEventListener('pointerdown', e => this.onDown(e));
     canvas.addEventListener('pointermove', e => this.onMove(e));
     canvas.addEventListener('pointerup', e => this.onUp(e));
@@ -139,6 +141,7 @@ class BoardView {
     else if (hit.r >= 4) dest = { type: 'board', r: hit.r - 4, c: hit.c };
     if (!dest) return;
     const res = game.moveUnit(game.human, d.unit, dest);
+    SFX.play(res.ok ? 'place' : 'error');
     if (!res.ok && res.reason) this.ui.toast(res.reason);
     this.ui.refresh();
   }
@@ -155,6 +158,7 @@ class BoardView {
   consume(battle) {
     for (const ev of battle.events) {
       const u = ev.uid ? battle.byId[ev.uid] : null;
+      this.eventSound(ev);
       if (ev.type === 'text' && u) {
         const [x, y] = this.unitPos(u);
         this.texts.push({ x: x + (Math.random() - 0.5) * this.s * 0.6, y: y - this.s * 0.5, text: ev.text, color: ev.color, size: ev.size || 1, t: 0, life: 0.9 });
@@ -181,6 +185,21 @@ class BoardView {
       }
     }
     battle.events.length = 0;
+  }
+
+  eventSound(ev) {
+    switch (ev.type) {
+      case 'text':
+        if (ev.kind === 'heal') SFX.play('heal');
+        else if (ev.kind === 'magic') SFX.play('magic');
+        else if (ev.kind) SFX.play(ev.crit ? 'crit' : 'hit');
+        break;
+      case 'proj': SFX.play('shoot'); break;
+      case 'cast': SFX.play('cast'); break;
+      case 'aoe': if (ev.radius > 0) SFX.play('boom'); break;
+      case 'ring': SFX.play('shield'); break;
+      case 'death': SFX.play('death'); break;
+    }
   }
 
   clearFx() { this.texts = []; this.projs = []; this.fx = []; }

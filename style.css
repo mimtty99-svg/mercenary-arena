@@ -85,6 +85,7 @@ kbd { background: #2f2a48; border: 1px solid var(--line); border-radius: 4px; pa
   padding: 8px 12px;
 }
 #boardWrap { position: relative; min-height: 0; min-width: 0; }
+#main > * { min-width: 0; }
 #board { width: 100%; height: 100%; display: block; touch-action: none; }
 
 #left { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
@@ -328,8 +329,10 @@ kbd { background: #2f2a48; border: 1px solid var(--line); border-radius: 4px; pa
   #hud { padding: 6px 10px; flex-wrap: wrap; row-gap: 6px; }
   .hud-stats { order: 3; width: 100%; justify-content: space-between; }
   .stat { font-size: 13px; padding: 3px 9px; }
-  .hud-right button { padding: 6px 10px; }
-  #main { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; padding: 6px 10px; gap: 6px; }
+  .hud-left, .hud-right { gap: 4px; }
+  .hud-right button { padding: 5px 8px; font-size: 13px; }
+  #roundLabel { font-size: 14px; }
+  #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; padding: 6px 10px; gap: 6px; }
   #left { gap: 4px; overflow: visible; }
   #traits { flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   #itemsWrap { display: flex; align-items: center; gap: 6px; }

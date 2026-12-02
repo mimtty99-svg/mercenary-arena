@@ -373,7 +373,7 @@ class Battle {
     src.dmgDealt += dmg;
     if (src.lifesteal > 0 && src.alive) src.hp = Math.min(src.maxHp, src.hp + dmg * src.lifesteal);
     this.ev({
-      type: 'text', uid: tgt.uid, text: String(Math.round(dmg)) + (opts.crit ? '!' : ''),
+      type: 'text', kind: type, crit: !!opts.crit, uid: tgt.uid, text: String(Math.round(dmg)) + (opts.crit ? '!' : ''),
       color: type === 'magic' ? '#c9a7ff' : (opts.crit ? '#ffd23f' : '#ffffff'), size: opts.crit ? 1.15 : 0.85,
     });
     if (tgt.hp <= 0) { this.kill(tgt); return dmg; }
@@ -396,7 +396,7 @@ class Battle {
   heal(u, amt) {
     if (!u.alive) return;
     u.hp = Math.min(u.maxHp, u.hp + amt);
-    this.ev({ type: 'text', uid: u.uid, text: '+' + Math.round(amt), color: '#6ee787', size: 0.9 });
+    this.ev({ type: 'text', kind: 'heal', uid: u.uid, text: '+' + Math.round(amt), color: '#6ee787', size: 0.9 });
   }
 
   giveShield(u, amt, dur) {

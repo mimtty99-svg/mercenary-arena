@@ -36,16 +36,34 @@ class UI {
 
   bind() {
     $('readyBtn').onclick = () => { if (this.game.phase === 'planning') this.game.startCombat(); };
-    $('speedBtn').onclick = () => { this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1; $('speedBtn').textContent = this.speed + 'x'; };
-    $('helpBtn').onclick = () => this.showHelp();
+    $('speedBtn').onclick = () => { SFX.play('click'); this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1; $('speedBtn').textContent = this.speed + 'x'; };
+    $('helpBtn').onclick = () => { SFX.play('click'); this.showHelp(); };
+    $('muteBtn').textContent = SFX.muted ? '🔇' : '🔊';
+    $('muteBtn').onclick = () => {
+      SFX.setMuted(!SFX.muted);
+      $('muteBtn').textContent = SFX.muted ? '🔇' : '🔊';
+      SFX.play('click');
+      this.toast(SFX.muted ? '효과음 끔' : '효과음 켬', 1.2);
+    };
+    // 브라우저는 첫 입력 이후에만 소리를 허용
+    document.addEventListener('pointerdown', () => SFX.unlock());
+    document.addEventListener('keydown', () => SFX.unlock());
     $('xpBtn').onclick = () => {
       if (this.game.phase !== 'planning') return;
-      if (!this.game.buyXp(this.game.human)) this.toast(this.game.human.level >= MAX_LEVEL ? '최대 레벨입니다' : '골드가 부족합니다');
+      const before = this.game.human.level;
+      if (!this.game.buyXp(this.game.human)) {
+        SFX.play('error');
+        this.toast(this.game.human.level >= MAX_LEVEL ? '최대 레벨입니다' : '골드가 부족합니다');
+      } else {
+        SFX.play(this.game.human.level > before ? 'levelup' : 'xp');
+        if (this.game.human.level > before) this.toast(`레벨 ${this.game.human.level}! 배치 가능 인원 +1`);
+      }
       this.refresh();
     };
     $('rerollBtn').onclick = () => {
       if (this.game.phase !== 'planning') return;
-      if (!this.game.reroll(this.game.human)) this.toast('골드가 부족합니다');
+      if (!this.game.reroll(this.game.human)) { SFX.play('error'); this.toast('골드가 부족합니다'); }
+      else SFX.play('reroll');
       this.refresh();
     };
     document.addEventListener('keydown', e => {
@@ -71,7 +89,10 @@ class UI {
     }
     const picker = g.carouselPicker();
     if (picker.isHuman) {
+      if (!this.turnAnnounced) { this.turnAnnounced = true; SFX.play('turn'); }
+      const before = Math.ceil(this.pickTimer);
       this.pickTimer -= dt;
+      if (Math.ceil(this.pickTimer) < before && before <= 4 && this.pickTimer > 0) SFX.play('tick');
       if (this.pickTimer <= 0) this.pickCarousel(g.carouselDefaultChoice(), true);
       return;
     }
@@ -88,6 +109,7 @@ class UI {
     const res = g.carouselPick(g.human, idx);
     if (!res.ok) return;
     const def = UNIT_MAP[res.opt.defId], it = ITEMS[res.opt.item];
+    SFX.play(res.merged && res.merged.length ? 'star' : 'buy');
     if (res.converted) this.toast(`대기석이 가득 차서 💰${def.cost}와 ${it.icon} ${it.name}을(를) 받았습니다`, 3);
     else if (res.merged && res.merged.length) this.toast(`${def.name} ${'★'.repeat(res.merged[res.merged.length - 1].star)} 승급! (${it.icon} 포함)`, 3);
     else this.toast(`${auto ? '시간 초과 · ' : ''}${def.emoji} ${def.name} + ${it.icon} ${it.name} 획득`, 2.5);
@@ -195,7 +217,8 @@ class UI {
     if (idx === null) return;
     if (this.game.phase !== 'planning') { this.toast('준비 단계에서만 장착할 수 있습니다'); return; }
     const res = this.game.equip(this.game.human, idx, unit);
-    if (!res.ok) { if (res.reason) this.toast(res.reason); return; }
+    if (!res.ok) { SFX.play('error'); if (res.reason) this.toast(res.reason); return; }
+    SFX.play(res.combined ? 'combine' : 'equip');
     this.selectedItem = null;
     const name = DEF(unit.defId).name;
     if (res.combined) this.toast(`조합 완성! ${ITEMS[res.combined].icon} ${ITEMS[res.combined].name} → ${name}`, 2.5);
@@ -232,20 +255,27 @@ class UI {
       this.carEnd = 0;
       this.pickTimer = CAROUSEL_PICK_TIME;
       this.banner(`라운드 ${this.game.round} · 공유 선택`, 'info', 1.3);
+      SFX.play('round');
+      this.turnAnnounced = false;
       this.renderCarousel();
     } else if (type === 'round') {
       $('carousel').classList.add('hidden');
       this.view.clearFx();
       this.hideBanner();
+      if (this.game.round > 1) SFX.play(this.game.human.level > (this.prevLevel || 1) ? 'levelup' : 'round');
+      this.prevLevel = this.game.human.level;
       const m = this.game.humanMatch;
       if (m && m.pve) this.banner(`라운드 ${this.game.round} · 몬스터: ${m.pve.name}`, 'info', 1.6);
       else if (m) this.banner(`라운드 ${this.game.round} · 상대: ${m.ghost && m.a === this.game.human ? m.b.name + '의 환영' : m.b.name}`, 'info', 1.6);
     } else if (type === 'combat') {
+      SFX.play('fight');
       this.hideInfo();
       this.view.clearFx();
     } else if (type === 'result') {
       const r = this.game.human.lastResult;
       const loot = (this.game.human.lastLoot || []).map(id => ITEMS[id].icon).join('');
+      if (r) SFX.play(r.won ? 'win' : 'lose');
+      if (loot) setTimeout(() => SFX.play('loot'), 600);
       if (r) {
         if (r.won) this.banner(this.game.humanMatch && this.game.humanMatch.pve ? `승리! 💰+3 ${loot}` : '승리! 💰+1', 'win');
         else this.banner(`패배… ❤️ -${r.dmg}${loot ? ' · 전리품 ' + loot : ''}`, 'lose');
@@ -253,6 +283,7 @@ class UI {
       if (loot) this.toast(`전리품 획득: ${this.game.human.lastLoot.map(id => ITEMS[id].icon + ' ' + ITEMS[id].name).join(', ')}`, 3);
       this.resultTimer = 2.2;
     } else if (type === 'over') {
+      SFX.play(this.game.human.placement === 1 ? 'victory' : 'gameover');
       this.showGameOver();
     }
     this.refresh();
@@ -264,7 +295,9 @@ class UI {
     const g = this.game;
     if (this.started) {
       if (g.phase === 'planning') {
+        const before = Math.ceil(g.timer);
         g.timer -= dt;
+        if (Math.ceil(g.timer) < before && before <= 5 && g.timer > 0) SFX.play('tick');
         if (g.timer <= 0) g.startCombat();
       } else if (g.phase === 'combat') {
         const b = g.battle;
@@ -340,7 +373,8 @@ class UI {
       el.onclick = () => {
         if (!planning) { this.toast('준비 단계에서만 구매할 수 있습니다'); return; }
         const res = g.buy(p, slot);
-        if (!res.ok) { if (res.reason) this.toast(res.reason); return; }
+        if (!res.ok) { SFX.play('error'); if (res.reason) this.toast(res.reason); return; }
+        SFX.play(res.merged && res.merged.length ? 'star' : 'buy');
         if (res.merged && res.merged.length) {
           const m = res.merged[res.merged.length - 1];
           this.toast(`${DEF(m.defId).name} ${'★'.repeat(m.star)} 승급!`);
@@ -438,6 +472,7 @@ class UI {
     if (this.game.phase !== 'planning') return;
     const v = unitValue(u);
     this.game.sell(this.game.human, u);
+    SFX.play('sell');
     this.toast(`${DEF(u.defId).name} 판매 +💰${v}`);
     this.hideInfo();
     this.refresh();
@@ -497,6 +532,8 @@ class UI {
       </ul>
       <button class="primary" id="startBtn">시작하기</button>`);
     m.querySelector('#startBtn').onclick = () => {
+      SFX.unlock();
+      SFX.play('round');
       this.closeModal();
       this.started = true;
       this.game.start();
