@@ -49,6 +49,7 @@ class Game {
     this.rng = mulberry32(seed);
     this.round = 0;
     this.phase = 'planning';
+    this.planTime = PLANNING_TIME;
     this.timer = PLANNING_TIME;
     this.pool = {};
     UNITS.forEach(u => { this.pool[u.id] = POOL_SIZE[u.cost]; });
@@ -268,7 +269,7 @@ class Game {
     this.carousel = null;
     for (const p of this.alivePlayers()) if (!p.isHuman) this.aiPlan(p);
     this.phase = 'planning';
-    this.timer = this.round === 1 ? 20 : PLANNING_TIME;
+    this.timer = this.round === 1 ? Math.min(20, this.planTime) : this.planTime;
     this.emit('round');
   }
 

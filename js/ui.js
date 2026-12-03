@@ -3,6 +3,37 @@
 
 const $ = id => document.getElementById(id);
 
+const DEFAULT_SETTINGS = { sound: true, speed: 1, planTime: 30 };
+function loadSettings() {
+  const s = { ...DEFAULT_SETTINGS };
+  try {
+    const raw = JSON.parse(localStorage.getItem('ma_settings') || '{}');
+    if (typeof raw.sound === 'boolean') s.sound = raw.sound;
+    else if (localStorage.getItem('ma_muted') === '1') s.sound = false;
+    if ([1, 2, 4].includes(raw.speed)) s.speed = raw.speed;
+    if ([20, 30, 45].includes(raw.planTime)) s.planTime = raw.planTime;
+  } catch (e) { /* 기본값 사용 */ }
+  return s;
+}
+function saveSettings(s) { try { localStorage.setItem('ma_settings', JSON.stringify(s)); } catch (e) { /* 무시 */ } }
+function loadStats() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('ma_stats') || '{}');
+    return { played: raw.played | 0, wins: raw.wins | 0, top4: raw.top4 | 0, best: raw.best | 0 };
+  } catch (e) { return { played: 0, wins: 0, top4: 0, best: 0 }; }
+}
+function saveStats(st) { try { localStorage.setItem('ma_stats', JSON.stringify(st)); } catch (e) { /* 무시 */ } }
+function recordGame(placement) {
+  const st = loadStats();
+  st.played++;
+  if (placement === 1) st.wins++;
+  if (placement <= 4) st.top4++;
+  st.best = st.best ? Math.min(st.best, placement) : placement;
+  saveStats(st);
+  return st;
+}
+function statsLine(st) { return `누적 ${st.played}판 · 우승 ${st.wins}회 · 4위 안 ${st.top4}회 · 최고 #${st.best}`; }
+
 function traitChips(def) {
   return def.traits.map(t => `<span class="chip">${TRAITS[t].icon} ${TRAITS[t].name}</span>`).join('');
 }
@@ -16,19 +47,27 @@ class UI {
     this.selectedItem = null;
     this.itemHoverUnit = null;
     this.itemDrag = null;
+    this.paused = false;
+    this.settings = loadSettings();
+    SFX.setMuted(!this.settings.sound);
     this.newGame();
     this.view = new BoardView($('board'), this);
     this.bind();
     this.last = performance.now();
     requestAnimationFrame(t => this.loop(t));
-    this.showStart();
+    this.showTitle();
   }
 
   newGame() {
     this.game = new Game((Math.random() * 1e9) | 0);
     this.game.listeners.push((type) => this.onGameEvent(type));
     this.started = false;
+    this.paused = false;
     this.selectedItem = null;
+    this.game.planTime = this.settings.planTime;
+    this.speed = this.settings.speed;
+    const sb = document.getElementById('speedBtn');
+    if (sb) sb.textContent = this.speed + 'x';
     const car = document.getElementById('carousel');
     if (car) car.classList.add('hidden');
     if (this.view) this.view.clearFx();
@@ -37,10 +76,17 @@ class UI {
   bind() {
     $('readyBtn').onclick = () => { if (this.game.phase === 'planning') this.game.startCombat(); };
     $('speedBtn').onclick = () => { SFX.play('click'); this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1; $('speedBtn').textContent = this.speed + 'x'; };
-    $('helpBtn').onclick = () => { SFX.play('click'); this.showHelp(); };
+    $('pauseBtn').onclick = () => { SFX.play('click'); this.pause(); };
+    $('startBtn').onclick = () => { SFX.unlock(); this.startGame(); };
+    $('titleHelpBtn').onclick = () => { SFX.unlock(); SFX.play('click'); this.showHelp(); };
+    $('titleSettingsBtn').onclick = () => { SFX.unlock(); SFX.play('click'); this.showSettings(); };
+    // 다른 탭으로 가거나 앱을 내리면 자동으로 멈춤
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
     $('muteBtn').textContent = SFX.muted ? '🔇' : '🔊';
     $('muteBtn').onclick = () => {
       SFX.setMuted(!SFX.muted);
+      this.settings.sound = !SFX.muted;
+      saveSettings(this.settings);
       $('muteBtn').textContent = SFX.muted ? '🔇' : '🔊';
       SFX.play('click');
       this.toast(SFX.muted ? '효과음 끔' : '효과음 켬', 1.2);
@@ -68,6 +114,13 @@ class UI {
     };
     document.addEventListener('keydown', e => {
       if (e.target.tagName === 'INPUT') return;
+      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+        if (this.paused) this.resume();
+        else if (!$('modal').classList.contains('hidden') && !this.started) this.closeModal();
+        else this.pause();
+        return;
+      }
+      if (!this.started || this.paused || !$('modal').classList.contains('hidden')) return;
       if (e.key === 'd' || e.key === 'D') $('rerollBtn').click();
       else if (e.key === 'f' || e.key === 'F') $('xpBtn').click();
       else if (e.key === ' ') { e.preventDefault(); $('readyBtn').click(); }
@@ -293,7 +346,7 @@ class UI {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     const g = this.game;
-    if (this.started) {
+    if (this.started && !this.paused) {
       if (g.phase === 'planning') {
         const before = Math.ceil(g.timer);
         g.timer -= dt;
@@ -321,7 +374,7 @@ class UI {
         this.tickCarousel(dt);
       }
     }
-    this.view.draw(dt * (g.phase === 'combat' ? this.speed : 1));
+    this.view.draw(this.paused ? 0 : dt * (g.phase === 'combat' ? this.speed : 1));
     this.updateHud();
     requestAnimationFrame(t => this.loop(t));
   }
@@ -517,12 +570,135 @@ class UI {
   }
   closeModal() { $('modal').classList.add('hidden'); }
 
-  showStart() {
+  // ───── 타이틀 / 설정 / 멈춤 ─────
+  showTitle() {
+    this.closeModal();
+    this.hideInfo();
+    this.hideBanner();
+    this.started = false;
+    this.paused = false;
+    const parade = ['lich', 'queen', 'reaper', 'warden', 'frost'].map(id => UNIT_MAP[id]);
+    $('titleParade').innerHTML = parade.map((u, i) => `
+      <div class="t-unit" style="--cost:${COST_COLORS[u.cost]};--d:${i * 0.35}s">
+        <span class="t-token">${u.emoji}</span><span class="t-base"></span>
+      </div>`).join('');
+    const st = loadStats();
+    $('titleRecord').textContent = st.played
+      ? `내 기록 · ${st.played}판 · 우승 ${st.wins}회 · 4위 안 ${st.top4}회 · 최고 #${st.best}`
+      : '첫 게임을 시작해 보세요. 7명의 AI 용병단이 기다리고 있어요.';
+    $('title').classList.remove('hidden');
+  }
+
+  startGame() {
+    SFX.play('round');
+    this.closeModal();
+    this.hideInfo();
+    this.hideBanner();
+    $('title').classList.add('hidden');
+    this.newGame();
+    this.started = true;
+    this.game.start();
+    this.refresh();
+  }
+
+  pause() {
+    if (!this.started || this.paused || this.game.phase === 'over') return;
+    this.paused = true;
+    this.endItemDrag();
+    this.showPauseMenu();
+  }
+
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.last = performance.now();
+    this.closeModal();
+  }
+
+  showPauseMenu() {
+    const g = this.game, p = g.human;
     const m = this.modal(`
-      <h1>⚔️ 용병 전장</h1>
-      <p class="lead">용병을 모집하고, 배치하고, 자동 전투로 마지막까지 살아남으세요.</p>
+      <h2>⏸ 일시 정지</h2>
+      <p class="muted">라운드 ${g.round} · ❤️ ${Math.max(0, p.hp)} · 💰 ${p.gold} · Lv ${p.level}</p>
+      <div class="menu">
+        <button class="primary" id="pmResume">계속하기</button>
+        <button id="pmSettings">설정</button>
+        <button id="pmHelp">게임 방법</button>
+        <button id="pmRestart" class="warn">처음부터 다시</button>
+        <button id="pmTitle" class="warn">타이틀로</button>
+      </div>
+      <p class="small muted">Esc 또는 P로 멈추고 다시 시작할 수 있어요.</p>`);
+    m.querySelector('#pmResume').onclick = () => { SFX.play('click'); this.resume(); };
+    m.querySelector('#pmSettings').onclick = () => { SFX.play('click'); this.showSettings(() => this.showPauseMenu()); };
+    m.querySelector('#pmHelp').onclick = () => { SFX.play('click'); this.showHelp(() => this.showPauseMenu()); };
+    // 진행 중인 게임이 사라지므로 한 번 더 눌러야 실행
+    const confirmBtn = (id, label, fn) => {
+      const b = m.querySelector(id);
+      b.onclick = () => {
+        if (b.dataset.armed) { fn(); return; }
+        b.dataset.armed = '1';
+        b.textContent = `${label}: 한 번 더 누르면 지금 게임이 끝나요`;
+        SFX.play('error');
+      };
+    };
+    confirmBtn('#pmRestart', '처음부터 다시', () => this.startGame());
+    confirmBtn('#pmTitle', '타이틀로', () => this.showTitle());
+  }
+
+  showSettings(onClose) {
+    const st = this.settings;
+    const seg = (key, opts, fmt) => `<div class="seg" data-key="${key}">${opts.map(v =>
+      `<button data-v="${v}" class="${st[key] === v ? 'on' : ''}">${fmt(v)}</button>`).join('')}</div>`;
+    const m = this.modal(`
+      <h2>설정</h2>
+      <div class="setting"><span>효과음</span>${seg('sound', [true, false], v => v ? '켬' : '끔')}</div>
+      <div class="setting"><span>기본 전투 속도</span>${seg('speed', [1, 2, 4], v => v + 'x')}</div>
+      <div class="setting"><span>준비 시간</span>${seg('planTime', [20, 30, 45], v => v + '초')}</div>
+      <p class="small muted">준비 시간은 다음 라운드부터 적용돼요. 1라운드는 최대 20초입니다.</p>
+      <div class="setting"><span>내 기록</span><button id="resetStats" class="warn small-btn">기록 초기화</button></div>
+      <button class="primary" id="closeSettings">완료</button>`);
+    m.querySelectorAll('.seg').forEach(group => {
+      group.querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => {
+          const key = group.dataset.key;
+          const raw = btn.dataset.v;
+          st[key] = raw === 'true' ? true : raw === 'false' ? false : Number(raw);
+          group.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === btn));
+          saveSettings(st);
+          this.applySettings();
+          SFX.play('click');
+        };
+      });
+    });
+    const rs = m.querySelector('#resetStats');
+    rs.onclick = () => {
+      if (!rs.dataset.armed) { rs.dataset.armed = '1'; rs.textContent = '한 번 더 누르면 초기화'; return; }
+      saveStats({ played: 0, wins: 0, top4: 0, best: 0 });
+      rs.textContent = '초기화했어요';
+      rs.disabled = true;
+      if (!this.started) this.showTitle();
+    };
+    m.querySelector('#closeSettings').onclick = () => {
+      SFX.play('click');
+      if (onClose) onClose(); else this.closeModal();
+    };
+  }
+
+  applySettings() {
+    SFX.setMuted(!this.settings.sound);
+    $('muteBtn').textContent = SFX.muted ? '🔇' : '🔊';
+    this.game.planTime = this.settings.planTime;
+    this.speed = this.settings.speed;
+    $('speedBtn').textContent = this.speed + 'x';
+  }
+
+  showHelp(onClose) {
+    const traits = Object.entries(TRAITS).map(([, T]) => `<div class="hrow"><b>${T.icon} ${T.name}</b> ${T.desc.map((d, i) => `(${T.tiers[i]}) ${d}`).join(' · ')}${T.note ? ' — ' + T.note : ''}</div>`).join('');
+    const units = [1, 2, 3, 4].map(c => `<div class="hcost" style="--cost:${COST_COLORS[c]}"><b>💰${c}</b> ${UNITS.filter(u => u.cost === c).map(u => `${u.emoji} ${u.name}`).join(', ')}</div>`).join('');
+    const m = this.modal(`
+      <h2>게임 방법</h2>
       <ul class="rules">
-        <li>상점에서 용병을 사서 <b>육각 전장</b>에 끌어다 놓으세요.</li>
+        <li>상점에서 용병을 사서 <b>육각 전장</b>에 끌어다 놓으세요. 전투는 자동으로 진행돼요.</li>
         <li>같은 용병 3명이 모이면 <b>★ 승급</b>합니다.</li>
         <li>같은 시너지를 가진 용병을 모으면 <b>시너지 효과</b>가 켜집니다.</li>
         <li>6·12·18·24라운드는 <b>공유 선택</b>: 체력이 낮은 사람부터 아이템을 든 용병을 하나씩 고릅니다.</li>
@@ -530,22 +706,7 @@ class UI {
         <li>10골드마다 이자 +1. 레벨이 오르면 더 많이 배치할 수 있어요.</li>
         <li>8명 중 마지막 1인이 되면 승리!</li>
       </ul>
-      <button class="primary" id="startBtn">시작하기</button>`);
-    m.querySelector('#startBtn').onclick = () => {
-      SFX.unlock();
-      SFX.play('round');
-      this.closeModal();
-      this.started = true;
-      this.game.start();
-    };
-  }
-
-  showHelp() {
-    const traits = Object.entries(TRAITS).map(([, T]) => `<div class="hrow"><b>${T.icon} ${T.name}</b> ${T.desc.map((d, i) => `(${T.tiers[i]}) ${d}`).join(' · ')}${T.note ? ' — ' + T.note : ''}</div>`).join('');
-    const units = [1, 2, 3, 4].map(c => `<div class="hcost" style="--cost:${COST_COLORS[c]}"><b>💰${c}</b> ${UNITS.filter(u => u.cost === c).map(u => `${u.emoji} ${u.name}`).join(', ')}</div>`).join('');
-    const m = this.modal(`
-      <h2>도움말</h2>
-      <p class="small">드래그: 배치/교환 · 상점으로 끌기: 판매 · 탭: 정보 보기<br>단축키: <kbd>D</kbd> 새로고침 · <kbd>F</kbd> 경험치 · <kbd>Space</kbd> 전투 시작</p>
+      <p class="small">드래그: 배치/교환 · 상점으로 끌기: 판매 · 탭: 정보 보기<br>단축키: <kbd>D</kbd> 새로고침 · <kbd>F</kbd> 경험치 · <kbd>Space</kbd> 전투 시작 · <kbd>Esc</kbd> 일시 정지</p>
       <h3>시너지</h3>${traits}
       <h3>용병</h3>${units}
       <h3>아이템 조합</h3>
@@ -553,7 +714,7 @@ class UI {
       <div class="rgrid">${Object.values(ITEMS).filter(it => it.recipe).map(it => `<div>${ITEMS[it.recipe[0]].icon}+${ITEMS[it.recipe[1]].icon} → <b>${it.icon} ${it.name}</b> <span class="muted">${it.desc}</span></div>`).join('')}</div>
       <p class="small muted">6·12·18·24라운드 시작 시 공유 선택이 열립니다. 라운드 1~3, 9, 15, 21은 몬스터 라운드입니다. 패배하면 남은 적 유닛 수와 라운드에 비례한 피해를 받습니다.</p>
       <button class="primary" id="closeHelp">닫기</button>`);
-    m.querySelector('#closeHelp').onclick = () => this.closeModal();
+    m.querySelector('#closeHelp').onclick = () => { SFX.play('click'); if (onClose) onClose(); else this.closeModal(); };
   }
 
   showGameOver() {
@@ -563,14 +724,13 @@ class UI {
       <h1>${win ? '🏆 우승!' : '게임 종료'}</h1>
       <p class="lead">최종 순위 <b class="big">#${p.placement}</b> / 8</p>
       <p class="muted">라운드 ${this.game.round}까지 버텼습니다.</p>
-      <button class="primary" id="againBtn">다시 하기</button>`);
-    m.querySelector('#againBtn').onclick = () => {
-      this.closeModal();
-      this.newGame();
-      this.started = true;
-      this.game.start();
-      this.refresh();
-    };
+      <p class="small muted">${statsLine(recordGame(p.placement))}</p>
+      <div class="menu">
+        <button class="primary" id="againBtn">다시 하기</button>
+        <button id="toTitleBtn">타이틀로</button>
+      </div>`);
+    m.querySelector('#againBtn').onclick = () => this.startGame();
+    m.querySelector('#toTitleBtn').onclick = () => { SFX.play('click'); this.showTitle(); };
   }
 }
 

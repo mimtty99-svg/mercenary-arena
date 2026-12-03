@@ -298,6 +298,81 @@ kbd { background: #2f2a48; border: 1px solid var(--line); border-radius: 4px; pa
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ───── 타이틀 ───── */
+#title {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background:
+    radial-gradient(ellipse 70% 45% at 50% 38%, rgba(155, 108, 255, 0.28), transparent 70%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(255, 170, 60, 0.14), transparent 70%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v32L28 64 0 48V16zM28 64v33' fill='none' stroke='%23ffffff' stroke-opacity='0.05'/%3E%3C/svg%3E"),
+    #100e1a;
+}
+.t-inner { width: min(560px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+.t-crest {
+  width: 76px;
+  height: 86px;
+  display: grid;
+  place-items: center;
+  font-size: 40px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: linear-gradient(160deg, #ffd76a, #b8860b 55%, #6b4a0a);
+  box-shadow: 0 0 0 4px #14121f inset;
+}
+.t-name {
+  margin: 0;
+  font-size: clamp(44px, 11vw, 76px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-weight: 900;
+  background: linear-gradient(180deg, #fff4cf 10%, #ffd76a 45%, #c9872a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 0 #3a2410) drop-shadow(0 10px 24px rgba(0, 0, 0, 0.6));
+}
+.t-sub { margin: 0; color: #c9c2e6; font-size: 16px; line-height: 1.5; max-width: 30em; }
+.t-parade { display: flex; justify-content: center; gap: clamp(6px, 2vw, 16px); margin: 10px 0 6px; }
+.t-unit { display: flex; flex-direction: column; align-items: center; }
+.t-token {
+  width: clamp(50px, 13vw, 68px);
+  height: clamp(50px, 13vw, 68px);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: clamp(26px, 7vw, 36px);
+  background: #1d2a44;
+  border: 4px solid var(--cost);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--cost) 55%, transparent);
+  animation: bob 2.4s ease-in-out var(--d) infinite;
+}
+.t-base { width: clamp(46px, 12vw, 62px); height: 12px; margin-top: 6px; clip-path: polygon(15% 0, 85% 0, 100% 50%, 85% 100%, 15% 100%, 0 50%); background: color-mix(in srgb, var(--cost) 35%, #2a2542); }
+@keyframes bob { 50% { transform: translateY(-8px); } }
+.t-menu { display: flex; flex-direction: column; gap: 10px; width: min(340px, 100%); margin-top: 6px; }
+.t-start { font-size: 19px; padding: 15px; border-radius: 14px; }
+.t-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.t-row button { padding: 11px; }
+.t-record { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+/* ───── 메뉴 / 설정 ───── */
+.menu { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 8px; }
+.menu button { padding: 11px; font-size: 15px; }
+#modal .menu .primary { margin-top: 0; }
+button.warn { color: #fecaca; border-color: #7a2f3a; }
+button.warn[data-armed] { background: #4a1d27; }
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.setting > span { font-weight: 700; }
+.seg { display: flex; gap: 4px; background: #14121f; border-radius: 10px; padding: 3px; }
+.seg button { border: none; background: transparent; padding: 6px 12px; border-radius: 8px; min-width: 52px; }
+.seg button.on { background: linear-gradient(180deg, #9b6cff, #6d3fe0); font-weight: 700; }
+.small-btn { padding: 6px 10px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .t-token { animation: none; } }
+
 /* ───── 캐러셀 ───── */
 #carousel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 6px; background: rgba(12, 10, 22, 0.72); backdrop-filter: blur(2px); }
 .cbox { width: min(620px, 100%); max-height: 100%; overflow: auto; background: var(--bg2); border: 1px solid #4b4370; border-radius: 16px; padding: 14px; box-shadow: 0 14px 40px #000a; }

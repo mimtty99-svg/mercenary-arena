@@ -8,6 +8,23 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <section id="title" aria-label="용병 전장 타이틀">
+    <div class="t-inner">
+      <div class="t-crest" aria-hidden="true">⚔️</div>
+      <h1 class="t-name">용병 전장</h1>
+      <p class="t-sub">용병을 모으고 진형을 짜서, 여덟 용병단 중 마지막까지 살아남으세요.</p>
+      <div class="t-parade" id="titleParade" aria-hidden="true"></div>
+      <div class="t-menu">
+        <button id="startBtn" class="primary t-start">게임 시작</button>
+        <div class="t-row">
+          <button id="titleHelpBtn">게임 방법</button>
+          <button id="titleSettingsBtn">설정</button>
+        </div>
+      </div>
+      <p id="titleRecord" class="t-record"></p>
+    </div>
+  </section>
+
   <div id="app">
     <header id="hud">
       <div class="hud-left">
@@ -24,7 +41,7 @@
         <button id="readyBtn" class="primary">전투 시작</button>
         <button id="speedBtn" title="전투 속도">1x</button>
         <button id="muteBtn" title="효과음 켜기/끄기" aria-label="효과음">🔊</button>
-        <button id="helpBtn" title="도움말">?</button>
+        <button id="pauseBtn" title="일시 정지 (Esc)" aria-label="일시 정지">⏸</button>
       </div>
     </header>
 
